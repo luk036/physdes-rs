@@ -12,6 +12,14 @@ on:
 
 jobs:
   audit:
+    # Dependabot-triggered pushes get a read-only GITHUB_TOKEN, so audit-check
+    # cannot publish its check run. The pull_request event already audits the
+    # same dependency changes, so skip only the duplicate push run.
+    if: github.event_name != 'push' || github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
+      checks: write
+      issues: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
