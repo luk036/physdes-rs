@@ -207,6 +207,63 @@ impl<T: Clone + Num + Copy + std::ops::AddAssign + Ord> RPolygon<T> {
         true
     }
 
+    /// Checks whether the polygon is in canonical even-index form.
+    ///
+    /// Consecutive duplicate points are rejected first. For three or more
+    /// stored points a point is redundant exactly when it lies strictly
+    /// between its neighbours on a shared axis; a spike is allowed. A
+    /// two-point list is canonical when its two points are distinct.
+    pub fn is_canonical(&self) -> bool
+    where
+        T: PartialOrd,
+    {
+        let n = self.vecs.len() + 1;
+        if n < 2 {
+            return false;
+        }
+        let pt = |i: usize| -> Point<T, T> {
+            if i == 0 {
+                Point::new(T::zero(), T::zero())
+            } else {
+                Point::new(self.vecs[i - 1].x_, self.vecs[i - 1].y_)
+            }
+        };
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (pi, pj) = (pt(i), pt(j));
+            if pi.xcoord == pj.xcoord && pi.ycoord == pj.ycoord {
+                return false;
+            }
+        }
+        if n == 2 {
+            return true;
+        }
+        for i in 0..n {
+            let prev = (i + n - 1) % n;
+            let next = (i + 1) % n;
+            let (pp, pi, pn) = (pt(prev), pt(i), pt(next));
+            let between_x = (pp.xcoord < pi.xcoord && pi.xcoord < pn.xcoord)
+                || (pn.xcoord < pi.xcoord && pi.xcoord < pp.xcoord);
+            let between_y = (pp.ycoord < pi.ycoord && pi.ycoord < pn.ycoord)
+                || (pn.ycoord < pi.ycoord && pi.ycoord < pp.ycoord);
+            if (pp.ycoord == pi.ycoord && between_x) || (pi.xcoord == pn.xcoord && between_y) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Iterates over the polygon vertices (origin followed by each stored
+    /// displacement endpoint).
+    #[inline]
+    pub fn iter(&self) -> RPolygonIter<'_, T> {
+        RPolygonIter {
+            origin: &self.origin,
+            vecs: &self.vecs,
+            idx: 0,
+        }
+    }
+
     /// Checks if the polygon is oriented anticlockwise
     ///
     /// Determines orientation by checking the previous vertex's y-coordinate
@@ -297,6 +354,202 @@ pub fn rpolygon_to_polygon<T: Clone + Copy + Num + Ord + AddAssign + SubAssign>(
 }
 
 // Implement PartialEq for RPolygon
+/// Iterator over the vertices of an [`RPolygon`].
+///
+/// Yields the origin first, followed by the endpoint of each stored
+/// displacement vector.
+pub struct RPolygonIter<'a, T> {
+    origin: &'a Point<T, T>,
+    vecs: &'a [Vector2<T, T>],
+    idx: usize,
+}
+
+impl<T> Iterator for RPolygonIter<'_, T>
+where
+    T: Clone + Copy + std::ops::Add<Output = T> + num_traits::Num,
+{
+    type Item = Point<T, T>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let n = self.vecs.len() + 1;
+        if self.idx >= n {
+            return None;
+        }
+        let point = if self.idx == 0 {
+            *self.origin
+        } else {
+            *self.origin + self.vecs[self.idx - 1]
+        };
+        self.idx += 1;
+        Some(point)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a RPolygon<T>
+where
+    T: Clone + Copy + std::ops::Add<Output = T> + num_traits::Num,
+{
+    type Item = Point<T, T>;
+    type IntoIter = RPolygonIter<'a, T>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        RPolygonIter {
+            origin: &self.origin,
+            vecs: &self.vecs,
+            idx: 0,
+        }
+    }
+}
+
+/// Returns `true` if an even-index stored sequence is canonical.
+///
+/// Consecutive duplicate points are rejected first. For three or more stored
+/// points a point is redundant exactly when it lies strictly between its
+/// neighbours on a shared axis; a spike is allowed. A two-point list is
+/// canonical when its two points are distinct.
+pub fn is_canonical<T>(pointset: &[Point<T, T>]) -> bool
+where
+    T: Clone + Copy + PartialOrd,
+{
+    let n = pointset.len();
+    if n < 2 {
+        return false;
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        if pointset[i].xcoord == pointset[j].xcoord && pointset[i].ycoord == pointset[j].ycoord {
+            return false;
+        }
+    }
+    if n == 2 {
+        return true;
+    }
+    let is_between = |low: T, value: T, high: T| -> bool {
+        let (lo, hi) = if low < high { (low, high) } else { (high, low) };
+        lo < value && value < hi
+    };
+    for i in 0..n {
+        let prev = (i + n - 1) % n;
+        let next = (i + 1) % n;
+        let p = pointset[prev];
+        let c = pointset[i];
+        let q = pointset[next];
+        if p.ycoord == c.ycoord && is_between(p.xcoord, c.xcoord, q.xcoord) {
+            return false;
+        }
+        if c.xcoord == q.xcoord && is_between(p.ycoord, c.ycoord, q.ycoord) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Removes redundant stored points until the polygon is canonical.
+///
+/// Consecutive duplicate points are removed first, then redundant collinear
+/// points. Each point is removed at most once and only the neighbours of a
+/// removed point are revisited, so the reduction is O(n).
+///
+/// # Panics
+///
+/// Panics if an unexpected non-canonical configuration remains, matching the
+/// C++ implementation which throws `std::runtime_error`.
+pub fn canonicalize<T>(pointset: &[Point<T, T>]) -> Vec<Point<T, T>>
+where
+    T: Clone + Copy + PartialOrd,
+{
+    use std::collections::VecDeque;
+
+    let mut result: Vec<Point<T, T>> = Vec::with_capacity(pointset.len());
+    for &point in pointset {
+        if result.last().is_some_and(|last| *last == point) {
+            continue;
+        }
+        result.push(point);
+    }
+    if result.len() > 1 && result.first() == result.last() {
+        result.pop();
+    }
+
+    let n = result.len();
+    if n <= 2 {
+        return result;
+    }
+
+    let mut prev_index: Vec<usize> = (0..n).map(|i| (i + n - 1) % n).collect();
+    let mut next_index: Vec<usize> = (0..n).map(|i| (i + 1) % n).collect();
+    let mut alive = vec![true; n];
+    let mut queue: VecDeque<usize> = (0..n).collect();
+
+    let is_between = |low: T, value: T, high: T| -> bool {
+        let (lo, hi) = if low < high { (low, high) } else { (high, low) };
+        lo < value && value < hi
+    };
+
+    let mut remaining = n;
+    while let Some(index) = queue.pop_front() {
+        if remaining <= 2 {
+            break;
+        }
+        if !alive[index] {
+            continue;
+        }
+        let before = prev_index[index];
+        let after = next_index[index];
+        let removable = (result[before].ycoord == result[index].ycoord
+            && is_between(
+                result[before].xcoord,
+                result[index].xcoord,
+                result[after].xcoord,
+            ))
+            || (result[index].xcoord == result[after].xcoord
+                && is_between(
+                    result[before].ycoord,
+                    result[index].ycoord,
+                    result[after].ycoord,
+                ));
+        if !removable {
+            continue;
+        }
+        alive[index] = false;
+        next_index[before] = after;
+        prev_index[after] = before;
+        remaining -= 1;
+        queue.push_back(before);
+        queue.push_back(after);
+    }
+
+    let canonical: Vec<Point<T, T>> = (0..n).filter(|&i| alive[i]).map(|i| result[i]).collect();
+    assert!(
+        canonical.len() < 2 || is_canonical(&canonical),
+        "input cannot be canonicalized"
+    );
+    canonical
+}
+
+/// Expands an even-index stored sequence to the full boundary.
+///
+/// The omitted vertex between `s_i = (x0, y0)` and `s_{i+1} = (x1, y1)` is
+/// `(x1, y0)`, inserted before `s_{i+1}` (x-first rule).
+pub fn rpolygon_expand<T>(pointset: &[Point<T, T>]) -> Vec<Point<T, T>>
+where
+    T: Clone + Copy,
+{
+    if pointset.len() < 2 {
+        return Vec::new();
+    }
+    let n = pointset.len();
+    let mut boundary = Vec::with_capacity(2 * n);
+    for i in 0..n {
+        let curr = pointset[i];
+        let next = pointset[(i + 1) % n];
+        boundary.push(curr);
+        boundary.push(Point::new(next.xcoord, curr.ycoord));
+    }
+    boundary
+}
+
 impl<T: PartialEq> PartialEq for RPolygon<T> {
     /// Returns `true` if two rectilinear polygons have the same origin and vectors.
     #[inline]
@@ -1142,4 +1395,106 @@ fn test_rpolygon_bounding_box_with_neg_vecs() {
     let (min_pt, max_pt) = rpoly.bounding_box();
     assert_eq!(min_pt, Point::new(5, 7));
     assert_eq!(max_pt, Point::new(15, 13));
+}
+
+#[cfg(test)]
+mod canonical_tests {
+    use super::*;
+
+    #[test]
+    fn test_is_canonical_cases() {
+        assert!(!is_canonical::<i32>(&[]));
+        assert!(!is_canonical(&[Point::new(0, 0)]));
+        assert!(is_canonical(&[Point::new(2, 1), Point::new(2, 0)]));
+        assert!(is_canonical(&[Point::new(2, 1), Point::new(3, -3)]));
+        assert!(is_canonical(&[
+            Point::new(2, 1),
+            Point::new(2, 0),
+            Point::new(3, -3)
+        ]));
+        assert!(!is_canonical(&[Point::new(0, 0), Point::new(0, 0)]));
+        assert!(is_canonical(&[
+            Point::new(0, 0),
+            Point::new(1, 1),
+            Point::new(0, 0),
+            Point::new(2, 2)
+        ]));
+        assert!(!is_canonical(&[
+            Point::new(0, 0),
+            Point::new(0, 1),
+            Point::new(0, 2)
+        ]));
+        assert!(!is_canonical(&[
+            Point::new(0, 0),
+            Point::new(1, 0),
+            Point::new(2, 0)
+        ]));
+        assert!(is_canonical(&[Point::new(0, 0), Point::new(1, 1)]));
+    }
+
+    #[test]
+    fn test_rpolygon_is_canonical_method() {
+        assert!(RPolygon::new(&[Point::new(2, 1), Point::new(2, 0)]).is_canonical());
+        assert!(RPolygon::new(&[Point::new(2, 1), Point::new(3, -3)]).is_canonical());
+        assert!(
+            RPolygon::new(&[Point::new(2, 1), Point::new(2, 0), Point::new(3, -3)]).is_canonical()
+        );
+    }
+
+    #[test]
+    fn test_canonicalize_cases() {
+        let vertical = vec![Point::new(2, 1), Point::new(2, 0)];
+        assert_eq!(canonicalize(&vertical), vertical);
+
+        let collinear = vec![Point::new(0, 0), Point::new(1, 0), Point::new(2, 1)];
+        let cleaned = vec![Point::new(0, 0), Point::new(2, 1)];
+        let result = canonicalize(&collinear);
+        assert_eq!(result, cleaned);
+        assert!(is_canonical(&result));
+        assert_eq!(
+            RPolygon::new(&result).signed_area(),
+            RPolygon::new(&collinear).signed_area()
+        );
+
+        let consecutive = vec![
+            Point::new(0, 0),
+            Point::new(1, 1),
+            Point::new(1, 1),
+            Point::new(2, 2),
+        ];
+        assert_eq!(
+            canonicalize(&consecutive),
+            vec![Point::new(0, 0), Point::new(1, 1), Point::new(2, 2)]
+        );
+
+        let nonadjacent = vec![
+            Point::new(0, 0),
+            Point::new(1, 1),
+            Point::new(0, 0),
+            Point::new(2, 2),
+        ];
+        assert_eq!(canonicalize(&nonadjacent), nonadjacent);
+        assert!(is_canonical(&nonadjacent));
+
+        let duplicate_pair = vec![Point::new(0, 0), Point::new(0, 0)];
+        assert_eq!(canonicalize(&duplicate_pair), vec![Point::new(0, 0)]);
+
+        let spike = vec![Point::new(0, 0), Point::new(2, 0), Point::new(1, 1)];
+        assert_eq!(canonicalize(&spike), spike);
+    }
+
+    #[test]
+    fn test_rpolygon_iterator() {
+        let coords = vec![
+            Point::new(0, 0),
+            Point::new(5, 0),
+            Point::new(5, 5),
+            Point::new(0, 5),
+        ];
+        let poly = RPolygon::new(&coords);
+        let iterated: Vec<_> = poly.iter().collect();
+        assert_eq!(iterated, coords);
+        let via_into: Vec<_> = (&poly).into_iter().collect();
+        assert_eq!(via_into, coords);
+    }
 }

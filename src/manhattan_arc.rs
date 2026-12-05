@@ -1,7 +1,7 @@
 use std::fmt;
 use std::ops::{Add, Sub};
 
-use crate::generic::MinDist;
+use crate::generic::{MinDist, Overlap};
 use crate::interval::Interval;
 use crate::point::Point;
 
@@ -72,6 +72,25 @@ impl<T: Copy + Add<Output = T> + Sub<Output = T>> ManhattanArc<T> {
         ManhattanArc {
             impl_p: Point::new(xcoord - ycoord, xcoord + ycoord),
         }
+    }
+}
+
+impl<T: crate::generic::Overlap<T> + Copy> ManhattanArc<T> {
+    /// Checks whether two arcs overlap in rotated space.
+    #[inline]
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.impl_p.overlaps(&other.impl_p)
+    }
+}
+
+impl<T: crate::interval::Intersect<T, Output = T> + Copy> ManhattanArc<T> {
+    /// Computes the component-wise intersection of two arcs in rotated space.
+    #[inline]
+    pub fn intersect_with(&self, other: &Self) -> Self {
+        ManhattanArc::new(
+            self.impl_p.xcoord.intersect_with(&other.impl_p.xcoord),
+            self.impl_p.ycoord.intersect_with(&other.impl_p.ycoord),
+        )
     }
 }
 
@@ -146,6 +165,20 @@ impl ManhattanArc<i32> {
 // --- Interval<i32> implementations ---
 
 impl ManhattanArc<Interval<i32>> {
+    /// Returns the center of the merging segment in normal (Cartesian) coordinates.
+    pub fn get_center(&self) -> Point<i32, i32> {
+        let rx = self.impl_p.xcoord.get_center();
+        let ry = self.impl_p.ycoord.get_center();
+        Point::new((rx + ry) / 2, (ry - rx) / 2)
+    }
+
+    /// Returns the lower corner of the merging segment in normal (Cartesian) coordinates.
+    pub fn get_lower_corner(&self) -> Point<i32, i32> {
+        let rx = self.impl_p.xcoord.lb;
+        let ry = self.impl_p.ycoord.lb;
+        Point::new((rx + ry) / 2, (ry - rx) / 2)
+    }
+
     /// Returns the upper corner of the merging segment in normal (Cartesian) coordinates.
     ///
     /// Inverse rotation back to Cartesian coordinates:
@@ -333,5 +366,26 @@ mod tests {
         let arc2 = ManhattanArc::new(Interval::new(10, 15), Interval::new(10, 15));
         let result = arc1.merge_with(&arc2, 2);
         assert!(result.xcoord().lb <= result.xcoord().ub);
+    }
+}
+
+#[cfg(test)]
+mod arc_set_tests {
+    use super::*;
+
+    #[test]
+    fn test_overlaps_and_intersect() {
+        let a: ManhattanArc<Interval<i32>> =
+            ManhattanArc::new(Interval::new(0, 5), Interval::new(0, 5));
+        let b: ManhattanArc<Interval<i32>> =
+            ManhattanArc::new(Interval::new(3, 8), Interval::new(3, 8));
+        assert!(a.overlaps(&b));
+        let inter = a.intersect_with(&b);
+        assert_eq!(inter.xcoord(), Interval::new(3, 5));
+        assert_eq!(inter.ycoord(), Interval::new(3, 5));
+
+        let c: ManhattanArc<Interval<i32>> =
+            ManhattanArc::new(Interval::new(10, 12), Interval::new(10, 12));
+        assert!(!a.overlaps(&c));
     }
 }

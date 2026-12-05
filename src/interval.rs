@@ -112,6 +112,58 @@ impl<T: Copy + Sub<Output = T>> Interval<T> {
     }
 }
 
+impl<T: Copy + Sub<Output = T>> Interval<T> {
+    /// Alias for [`Interval::length`], matching the C++ `measure()` name.
+    #[inline]
+    pub fn measure(&self) -> T {
+        self.length()
+    }
+}
+
+impl<T> Interval<T>
+where
+    T: Copy
+        + std::ops::Sub<Output = T>
+        + std::ops::Add<Output = T>
+        + std::ops::Div<Output = T>
+        + num_traits::One,
+{
+    /// Returns the center of the interval: $lb + (ub - lb) / 2$.
+    #[inline]
+    pub fn get_center(&self) -> T {
+        let two = T::one() + T::one();
+        self.lb + (self.ub - self.lb) / two
+    }
+
+    /// Returns the lower corner of the interval.
+    #[inline]
+    pub fn lower_corner(&self) -> T {
+        self.lb
+    }
+
+    /// Returns the upper corner of the interval.
+    #[inline]
+    pub fn upper_corner(&self) -> T {
+        self.ub
+    }
+}
+
+impl<T: Copy + PartialOrd> Interval<T> {
+    /// Returns the point in this interval nearest to `reference`.
+    ///
+    /// $$ f(r) = \begin{cases} ub & \text{if } ub < r \\ lb & \text{if } r < lb \\ r & \text{otherwise} \end{cases} $$
+    #[inline]
+    pub fn nearest_to(&self, reference: T) -> T {
+        if self.ub < reference {
+            self.ub
+        } else if reference < self.lb {
+            self.lb
+        } else {
+            reference
+        }
+    }
+}
+
 impl<T> Display for Interval<T>
 where
     T: PartialOrd + Copy + Display,
@@ -889,4 +941,27 @@ fn test_interval_partial_cmp_greater() {
     // interval_a is greater than interval_b (no overlap, ub > other.lb)
     let cmp = interval_a.partial_cmp(&interval_b);
     assert_eq!(cmp, Some(std::cmp::Ordering::Greater));
+}
+
+#[cfg(test)]
+mod geometry_helper_tests {
+    use super::*;
+
+    #[test]
+    fn test_measure_center_corners() {
+        let a = Interval::new(1, 3);
+        assert_eq!(a.measure(), 2);
+        assert_eq!(a.get_center(), 2);
+        assert_eq!(a.lower_corner(), 1);
+        assert_eq!(a.upper_corner(), 3);
+    }
+
+    #[test]
+    fn test_nearest_to() {
+        let a = Interval::new(1, 2);
+        assert_eq!(a.nearest_to(4), 2);
+        let b = Interval::new(1, 5);
+        assert_eq!(b.nearest_to(4), 4);
+        assert_eq!(b.nearest_to(0), 1);
+    }
 }

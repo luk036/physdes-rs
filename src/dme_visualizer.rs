@@ -261,6 +261,32 @@ impl TreeData {
     }
 }
 
+/// Creates an interactive clock-tree SVG with a larger, high-contrast style.
+///
+/// Port of the C++ `recti::create_interactive_svg`. Passing a non-empty
+/// `filename` writes the SVG to disk.
+pub fn create_interactive_svg(
+    tree: &Tree,
+    root: NodeIdx,
+    sinks: &[crate::dme_algorithm::Sink],
+    analysis: Option<&SkewAnalysis>,
+    filename: &str,
+    width: u32,
+    height: u32,
+) -> String {
+    let viz = ClockTreeVisualizer::builder()
+        .margin(60)
+        .node_radius(10)
+        .wire_width(3)
+        .sink_color("#2E7D32")
+        .internal_color("#1565C0")
+        .root_color("#C62828")
+        .wire_color("#455A64")
+        .text_color("#263238")
+        .build();
+    viz.visualize_tree(tree, root, sinks, filename, width, height, analysis)
+}
+
 /// Create a side-by-side comparison SVG of multiple clock trees.
 ///
 /// `trees_data` — list of trees to render; laid out in a grid (up to 2 columns).
@@ -553,6 +579,83 @@ fn create_analysis_box(analysis: &SkewAnalysis) -> String {
 
     s.push_str("</text></g>");
     s
+}
+
+/// Generates example clock-tree SVGs for the linear and Elmore delay models
+/// plus a side-by-side comparison.
+///
+/// Port of the C++ `recti::visualize_example_tree()`.
+pub fn visualize_example_tree() {
+    use crate::dme_algorithm::{DMEAlgorithm, ElmoreDelayCalculator, LinearDelayCalculator, Sink};
+    use crate::point::Point;
+
+    let sinks = vec![
+        Sink::new("s1", Point::new(-100, 40), 1.0),
+        Sink::new("s2", Point::new(-60, 60), 1.0),
+        Sink::new("s3", Point::new(0, 40), 1.0),
+        Sink::new("s4", Point::new(20, 20), 1.0),
+        Sink::new("s5", Point::new(-20, -20), 1.0),
+        Sink::new("s6", Point::new(-30, -50), 1.0),
+        Sink::new("s7", Point::new(-100, -40), 1.0),
+        Sink::new("s8", Point::new(-100, 0), 1.0),
+    ];
+
+    println!("=== Generating Clock Trees with Different Delay Models ===");
+
+    let mut dme_linear = DMEAlgorithm::new(
+        sinks.clone(),
+        Box::new(LinearDelayCalculator::new(0.5, 0.2)),
+    );
+    let root_linear = dme_linear.build_clock_tree();
+    let analysis_linear = dme_linear.analyze_skew(root_linear);
+
+    let mut dme_elmore = DMEAlgorithm::new(
+        sinks.clone(),
+        Box::new(ElmoreDelayCalculator::new(0.1, 0.2)),
+    );
+    let root_elmore = dme_elmore.build_clock_tree();
+    let analysis_elmore = dme_elmore.analyze_skew(root_elmore);
+
+    let visualizer = ClockTreeVisualizer::new();
+    visualizer.visualize_tree(
+        dme_linear.get_tree(),
+        root_linear,
+        &sinks,
+        "linear_model_clock_tree.svg",
+        800,
+        600,
+        Some(&analysis_linear),
+    );
+    visualizer.visualize_tree(
+        dme_elmore.get_tree(),
+        root_elmore,
+        &sinks,
+        "elmore_model_clock_tree.svg",
+        800,
+        600,
+        Some(&analysis_elmore),
+    );
+
+    let linear_data = TreeData::new(
+        dme_linear.get_tree().clone(),
+        root_linear,
+        sinks.clone(),
+        Some(analysis_linear),
+        "Linear Delay Model",
+    );
+    let elmore_data = TreeData::new(
+        dme_elmore.get_tree().clone(),
+        root_elmore,
+        sinks,
+        Some(analysis_elmore),
+        "Elmore Delay Model",
+    );
+    create_delay_model_comparison(linear_data, elmore_data, "delay_model_comparison.svg");
+
+    println!("Visualizations created:");
+    println!("- linear_model_clock_tree.svg: Linear delay model");
+    println!("- elmore_model_clock_tree.svg: Elmore delay model");
+    println!("- delay_model_comparison.svg: Side-by-side comparison");
 }
 
 #[cfg(test)]

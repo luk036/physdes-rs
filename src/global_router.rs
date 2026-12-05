@@ -30,15 +30,214 @@ impl fmt::Display for NodeType {
     }
 }
 
+/// A coordinate type usable by the global router.
+///
+/// Implemented for `Point<i32, i32>` (2D) and
+/// `Point<Point<i32, i32>, i32>` (3D, where the nested point's y-coordinate is
+/// the layer/depth).
+pub trait IntPoint: Clone + PartialEq + std::fmt::Display {
+    /// Bounding-box type (a hull of positions).
+    type BBox: Clone;
+    /// Keepout type (an enlarged position box).
+    type Keepout: Clone;
+
+    /// Returns the bounding box of a single position.
+    fn bbox(&self) -> Self::BBox;
+    /// Adds this position to an existing bounding box.
+    fn add_to_bbox(&self, other: &Self::BBox) -> Self::BBox;
+    /// Unions two bounding boxes.
+    fn union_bbox(a: &Self::BBox, b: &Self::BBox) -> Self::BBox;
+    /// Minimum Manhattan distance from this position to a bounding box.
+    fn bbox_min_dist(&self, bbox: &Self::BBox) -> i32;
+    /// Manhattan distance between two positions.
+    fn dist(&self, other: &Self) -> i32;
+    /// Nearest position in `bbox` to `other`.
+    fn nearest_in(bbox: &Self::BBox, other: &Self) -> Self;
+    /// Enlarges a position into a keepout box.
+    fn enlarge(&self, alpha: i32) -> Self::Keepout;
+    /// Whether a keepout contains a position.
+    fn keepout_contains(keepout: &Self::Keepout, pt: &Self) -> bool;
+    /// Whether a keepout blocks a path box.
+    fn keepout_blocks(keepout: &Self::Keepout, path: &Self::BBox) -> bool;
+
+    /// Projects onto the 2D drawing plane: `(x, y, depth)`.
+    fn project(&self) -> (i32, i32, i32);
+    /// Projects a bounding box: `(x_lo, y_lo, x_hi, y_hi)`.
+    fn project_bbox(bbox: &Self::BBox) -> (i32, i32, i32, i32);
+    /// Projects a keepout box: `(x_lo, y_lo, x_hi, y_hi)`.
+    fn project_keepout(keepout: &Self::Keepout) -> (i32, i32, i32, i32);
+}
+
+impl IntPoint for Point<i32, i32> {
+    type BBox = Point<Interval<i32>, Interval<i32>>;
+    type Keepout = Point<Interval<i32>, Interval<i32>>;
+
+    #[inline]
+    fn bbox(&self) -> Self::BBox {
+        self.hull_with(self)
+    }
+
+    #[inline]
+    fn add_to_bbox(&self, other: &Self::BBox) -> Self::BBox {
+        self.hull_with(self).hull_with(other)
+    }
+
+    #[inline]
+    fn union_bbox(a: &Self::BBox, b: &Self::BBox) -> Self::BBox {
+        a.hull_with(b)
+    }
+
+    #[inline]
+    fn bbox_min_dist(&self, bbox: &Self::BBox) -> i32 {
+        bbox.min_dist_with(self) as i32
+    }
+
+    #[inline]
+    fn dist(&self, other: &Self) -> i32 {
+        self.min_dist_with(other) as i32
+    }
+
+    #[inline]
+    fn nearest_in(bbox: &Self::BBox, other: &Self) -> Self {
+        bbox.nearest_to(other)
+    }
+
+    #[inline]
+    fn enlarge(&self, alpha: i32) -> Self::Keepout {
+        use crate::interval::Enlarge;
+        self.enlarge_with(alpha)
+    }
+
+    #[inline]
+    fn keepout_contains(keepout: &Self::Keepout, pt: &Self) -> bool {
+        keepout.contains(pt)
+    }
+
+    #[inline]
+    fn keepout_blocks(keepout: &Self::Keepout, path: &Self::BBox) -> bool {
+        keepout.blocks(path)
+    }
+
+    #[inline]
+    fn project(&self) -> (i32, i32, i32) {
+        (self.xcoord, self.ycoord, 0)
+    }
+
+    #[inline]
+    fn project_bbox(bbox: &Self::BBox) -> (i32, i32, i32, i32) {
+        (
+            bbox.xcoord.lb,
+            bbox.ycoord.lb,
+            bbox.xcoord.ub,
+            bbox.ycoord.ub,
+        )
+    }
+
+    #[inline]
+    fn project_keepout(keepout: &Self::Keepout) -> (i32, i32, i32, i32) {
+        (
+            keepout.xcoord.lb,
+            keepout.ycoord.lb,
+            keepout.xcoord.ub,
+            keepout.ycoord.ub,
+        )
+    }
+}
+
+/// The 3D point type used by the C++ `IntPoint3d` alias.
+pub type Point3D = Point<Point<i32, i32>, i32>;
+
+impl IntPoint for Point3D {
+    type BBox = Point<Point<Interval<i32>, Interval<i32>>, Interval<i32>>;
+    type Keepout = Point<Point<Interval<i32>, Interval<i32>>, Interval<i32>>;
+
+    #[inline]
+    fn bbox(&self) -> Self::BBox {
+        self.hull_with(self)
+    }
+
+    #[inline]
+    fn add_to_bbox(&self, other: &Self::BBox) -> Self::BBox {
+        self.hull_with(self).hull_with(other)
+    }
+
+    #[inline]
+    fn union_bbox(a: &Self::BBox, b: &Self::BBox) -> Self::BBox {
+        a.hull_with(b)
+    }
+
+    #[inline]
+    fn bbox_min_dist(&self, bbox: &Self::BBox) -> i32 {
+        bbox.min_dist_with(self) as i32
+    }
+
+    #[inline]
+    fn dist(&self, other: &Self) -> i32 {
+        self.min_dist_with(other) as i32
+    }
+
+    #[inline]
+    fn nearest_in(bbox: &Self::BBox, other: &Self) -> Self {
+        bbox.nearest_to(other)
+    }
+
+    #[inline]
+    fn enlarge(&self, alpha: i32) -> Self::Keepout {
+        let (x, layer) = (self.xcoord, self.ycoord);
+        Point::new(
+            Point::new(
+                Interval::new(x.xcoord - alpha, x.xcoord + alpha),
+                Interval::new(x.ycoord - alpha, x.ycoord + alpha),
+            ),
+            Interval::new(layer - alpha, layer + alpha),
+        )
+    }
+
+    #[inline]
+    fn keepout_contains(keepout: &Self::Keepout, pt: &Self) -> bool {
+        keepout.contains(pt)
+    }
+
+    #[inline]
+    fn keepout_blocks(keepout: &Self::Keepout, path: &Self::BBox) -> bool {
+        keepout.blocks(path)
+    }
+
+    #[inline]
+    fn project(&self) -> (i32, i32, i32) {
+        (self.xcoord.xcoord, self.ycoord, self.xcoord.ycoord)
+    }
+
+    #[inline]
+    fn project_bbox(bbox: &Self::BBox) -> (i32, i32, i32, i32) {
+        (
+            bbox.xcoord.xcoord.lb,
+            bbox.ycoord.lb,
+            bbox.xcoord.xcoord.ub,
+            bbox.ycoord.ub,
+        )
+    }
+
+    #[inline]
+    fn project_keepout(keepout: &Self::Keepout) -> (i32, i32, i32, i32) {
+        (
+            keepout.xcoord.xcoord.lb,
+            keepout.ycoord.lb,
+            keepout.xcoord.xcoord.ub,
+            keepout.ycoord.ub,
+        )
+    }
+}
+
 /// A node in the routing tree.
 #[derive(Debug, Clone)]
-pub struct RoutingNode {
+pub struct RoutingNode<P: IntPoint> {
     /// Unique identifier for this node
     pub id: String,
     /// Type of this node (Source, Steiner, or Terminal)
     pub node_type: NodeType,
     /// Position of this node in the layout
-    pub pt: Point<i32, i32>,
+    pub pt: P,
     /// Indices of child nodes in the tree
     pub children: Vec<usize>,
     /// Index of the parent node, if any
@@ -50,13 +249,13 @@ pub struct RoutingNode {
     /// Path length from source to this node
     pub path_length: i32,
     /// Bounding box of this node and all its descendants (for search pruning).
-    pub bbox: Point<Interval<i32>, Interval<i32>>,
+    pub bbox: P::BBox,
 }
 
-impl RoutingNode {
+impl<P: IntPoint> RoutingNode<P> {
     /// Creates a new routing node with the given id, type, and position.
-    pub fn new(id: &str, node_type: NodeType, pt: Point<i32, i32>) -> Self {
-        let bbox = pt.hull_with(&pt);
+    pub fn new(id: &str, node_type: NodeType, pt: P) -> Self {
+        let bbox = pt.bbox();
         RoutingNode {
             id: id.to_string(),
             node_type,
@@ -74,14 +273,20 @@ impl RoutingNode {
     ///
     /// $$d = |x_1 - x_2| + |y_1 - y_2|$$
     #[inline]
-    pub fn manhattan_distance(&self, other: &RoutingNode) -> i32 {
-        self.pt.min_dist_with(&other.pt) as i32
+    pub fn manhattan_distance(&self, other: &RoutingNode<P>) -> i32 {
+        self.pt.dist(&other.pt)
+    }
+
+    /// Returns a reference to this node's position.
+    #[inline]
+    pub fn get_position(&self) -> &P {
+        &self.pt
     }
 }
 
 /// A rectilinear Steiner routing tree with support for keepout avoidance.
-pub struct GlobalRoutingTree {
-    nodes: Vec<RoutingNode>,
+pub struct GlobalRoutingTree<P: IntPoint = Point<i32, i32>> {
+    nodes: Vec<RoutingNode<P>>,
     node_map: HashMap<String, usize>,
     source_idx: usize,
     next_steiner_id: i32,
@@ -90,8 +295,8 @@ pub struct GlobalRoutingTree {
     pub worst_wirelength: i32,
 }
 
-impl GlobalRoutingTree {
-    pub fn new(source_position: Point<i32, i32>) -> Self {
+impl<P: IntPoint> GlobalRoutingTree<P> {
+    pub fn new(source_position: P) -> Self {
         let mut tree = GlobalRoutingTree {
             nodes: Vec::new(),
             node_map: HashMap::new(),
@@ -100,23 +305,23 @@ impl GlobalRoutingTree {
             next_terminal_id: 1,
             worst_wirelength: i32::MAX,
         };
-        tree._create_node(NodeType::Source, source_position);
+        tree._create_node(NodeType::Source, &source_position);
         tree
     }
 
     /// Returns a shared reference to the source node.
     #[inline]
-    pub fn get_source(&self) -> &RoutingNode {
+    pub fn get_source(&self) -> &RoutingNode<P> {
         &self.nodes[self.source_idx]
     }
 
     /// Returns a mutable reference to the source node.
     #[inline]
-    pub fn get_source_mut(&mut self) -> &mut RoutingNode {
+    pub fn get_source_mut(&mut self) -> &mut RoutingNode<P> {
         &mut self.nodes[self.source_idx]
     }
 
-    fn add_node(&mut self, node: RoutingNode) -> usize {
+    fn add_node(&mut self, node: RoutingNode<P>) -> usize {
         let idx = self.nodes.len();
         self.node_map.insert(node.id.clone(), idx);
         self.nodes.push(node);
@@ -128,7 +333,7 @@ impl GlobalRoutingTree {
     ///
     /// ID generation (e.g. "steiner_3"), the per-type counter, arena allocation
     /// and map registration all funnel through this single method.
-    fn _create_node(&mut self, node_type: NodeType, pt: Point<i32, i32>) -> usize {
+    fn _create_node(&mut self, node_type: NodeType, pt: &P) -> usize {
         let id = match node_type {
             NodeType::Steiner => {
                 let s = format!("steiner_{}", self.next_steiner_id);
@@ -142,10 +347,10 @@ impl GlobalRoutingTree {
             }
             NodeType::Source => "source".to_string(),
         };
-        self.add_node(RoutingNode::new(&id, node_type, pt))
+        self.add_node(RoutingNode::new(&id, node_type, pt.clone()))
     }
 
-    fn _find_nearest_node(&self, point: Point<i32, i32>, exclude_id: Option<&str>) -> usize {
+    fn _find_nearest_node(&self, point: &P, exclude_id: Option<&str>) -> usize {
         if self.nodes.len() <= 1 {
             return self.source_idx;
         }
@@ -157,7 +362,7 @@ impl GlobalRoutingTree {
                     continue;
                 }
             }
-            let dist = node.pt.min_dist_with(&point) as i32;
+            let dist = node.pt.dist(point);
             if dist < min_dist {
                 min_dist = dist;
                 nearest = idx;
@@ -168,10 +373,10 @@ impl GlobalRoutingTree {
 
     /// Recompute node `i`'s bounding box from its position and its children's boxes.
     fn _recompute_node_bbox(&mut self, i: usize) {
-        let mut b = self.nodes[i].pt.hull_with(&self.nodes[i].pt);
-        for ci in 0..self.nodes[i].children.len() {
-            let c = self.nodes[i].children[ci];
-            b = b.hull_with(&self.nodes[c].bbox);
+        let children = self.nodes[i].children.clone();
+        let mut b = self.nodes[i].pt.bbox();
+        for c in children {
+            b = P::union_bbox(&b, &self.nodes[c].bbox);
         }
         self.nodes[i].bbox = b;
     }
@@ -191,8 +396,8 @@ impl GlobalRoutingTree {
         let mut stack = vec![self.source_idx];
         while let Some(i) = stack.pop() {
             order.push(i);
-            for ci in 0..self.nodes[i].children.len() {
-                stack.push(self.nodes[i].children[ci]);
+            for &child in &self.nodes[i].children {
+                stack.push(child);
             }
         }
         for &i in order.iter().rev() {
@@ -200,12 +405,8 @@ impl GlobalRoutingTree {
         }
     }
 
-    pub fn insert_steiner_node(
-        &mut self,
-        point: Point<i32, i32>,
-        parent_id: Option<&str>,
-    ) -> String {
-        let idx = self._create_node(NodeType::Steiner, point);
+    pub fn insert_steiner_node(&mut self, point: P, parent_id: Option<&str>) -> String {
+        let idx = self._create_node(NodeType::Steiner, &point);
         let id = self.nodes[idx].id.clone();
 
         let parent_idx = match parent_id {
@@ -218,17 +419,13 @@ impl GlobalRoutingTree {
         id
     }
 
-    pub fn insert_terminal_node(
-        &mut self,
-        point: Point<i32, i32>,
-        parent_id: Option<&str>,
-    ) -> String {
+    pub fn insert_terminal_node(&mut self, point: P, parent_id: Option<&str>) -> String {
         let parent_idx = match parent_id {
             Some(pid) => *self.node_map.get(pid).expect("Parent node not found"),
-            None => self._find_nearest_node(point, None),
+            None => self._find_nearest_node(&point, None),
         };
 
-        let idx = self._create_node(NodeType::Terminal, point);
+        let idx = self._create_node(NodeType::Terminal, &point);
         let id = self.nodes[idx].id.clone();
         self.nodes[idx].parent = Some(parent_idx);
         self.nodes[parent_idx].children.push(idx);
@@ -241,7 +438,7 @@ impl GlobalRoutingTree {
     pub fn insert_node_on_branch(
         &mut self,
         node_type: NodeType,
-        point: Point<i32, i32>,
+        point: P,
         branch_start_id: &str,
         branch_end_id: &str,
     ) -> String {
@@ -260,7 +457,7 @@ impl GlobalRoutingTree {
             "branch_end is not a direct child of branch_start"
         );
 
-        let new_idx = self._create_node(node_type, point);
+        let new_idx = self._create_node(node_type, &point);
         let id = self.nodes[new_idx].id.clone();
 
         // Rewire: start -> new -> end
@@ -283,9 +480,9 @@ impl GlobalRoutingTree {
     /// point needs to be inserted on the branch between parent and nearest.
     fn _find_insertion_point(
         &self,
-        point: Point<i32, i32>,
+        point: &P,
         allowed_wirelength: i32,
-        keepouts: &Option<Vec<Point<Interval<i32>, Interval<i32>>>>,
+        keepouts: &Option<Vec<P::Keepout>>,
     ) -> (Option<usize>, usize) {
         let mut nearest_node = self.source_idx;
         let mut parent_node: Option<usize> = None;
@@ -299,29 +496,30 @@ impl GlobalRoutingTree {
             // Once a valid candidate exists, an update needs distance < min_distance,
             // and the subtree box lower-bounds every distance inside it, so an
             // equal-or-farther subtree cannot improve.
-            if valid_found && self.nodes[node_idx].bbox.min_dist_with(&point) as i32 >= min_distance
-            {
+            if valid_found && point.bbox_min_dist(&self.nodes[node_idx].bbox) >= min_distance {
                 continue;
             }
             let child_count = self.nodes[node_idx].children.len();
             // Push children in order (reverse for DFS order)
             for ci in (0..child_count).rev() {
                 let child_idx = self.nodes[node_idx].children[ci];
-                let possible_path = self.nodes[node_idx].pt.hull_with(&self.nodes[child_idx].pt);
-                let distance = possible_path.min_dist_with(&point) as i32;
-                let nearest_pt = possible_path.nearest_to(&point);
+                let possible_path = self.nodes[node_idx]
+                    .pt
+                    .add_to_bbox(&self.nodes[child_idx].pt.bbox());
+                let distance = point.bbox_min_dist(&possible_path);
+                let nearest_pt = P::nearest_in(&possible_path, point);
 
                 // Check keepouts
                 if let Some(ref kos) = *keepouts {
                     let mut blocked = false;
-                    let path1 = nearest_pt.hull_with(&point);
-                    let path2 = nearest_pt.hull_with(&self.nodes[node_idx].pt);
-                    let path3 = nearest_pt.hull_with(&self.nodes[child_idx].pt);
+                    let path1 = nearest_pt.add_to_bbox(&point.bbox());
+                    let path2 = nearest_pt.add_to_bbox(&self.nodes[node_idx].pt.bbox());
+                    let path3 = nearest_pt.add_to_bbox(&self.nodes[child_idx].pt.bbox());
                     for ko in kos {
-                        if ko.contains(&nearest_pt)
-                            || ko.blocks(&path1)
-                            || ko.blocks(&path2)
-                            || ko.blocks(&path3)
+                        if P::keepout_contains(ko, &nearest_pt)
+                            || P::keepout_blocks(ko, &path1)
+                            || P::keepout_blocks(ko, &path2)
+                            || P::keepout_blocks(ko, &path3)
                         {
                             blocked = true;
                             break;
@@ -333,7 +531,7 @@ impl GlobalRoutingTree {
                 }
 
                 let path_length = self.nodes[node_idx].path_length
-                    + self.nodes[node_idx].pt.min_dist_with(&nearest_pt) as i32
+                    + self.nodes[node_idx].pt.dist(&nearest_pt)
                     + distance;
 
                 let mut update = false;
@@ -376,14 +574,14 @@ impl GlobalRoutingTree {
 
     fn _insert_terminal_impl(
         &mut self,
-        point: Point<i32, i32>,
+        point: P,
         allowed_wirelength: i32,
-        keepouts: Option<Vec<Point<Interval<i32>, Interval<i32>>>>,
+        keepouts: Option<Vec<P::Keepout>>,
     ) {
-        let terminal_idx = self._create_node(NodeType::Terminal, point);
+        let terminal_idx = self._create_node(NodeType::Terminal, &point);
 
         let (parent_node, nearest_node) =
-            self._find_insertion_point(point, allowed_wirelength, &keepouts);
+            self._find_insertion_point(&point, allowed_wirelength, &keepouts);
 
         let nearest_idx = nearest_node;
         match parent_node {
@@ -391,15 +589,15 @@ impl GlobalRoutingTree {
                 self.nodes[terminal_idx].parent = Some(nearest_idx);
                 self.nodes[nearest_idx].children.push(terminal_idx);
                 self._refresh_bbox_upward(terminal_idx);
-                let dist = self.nodes[nearest_idx].pt.min_dist_with(&point) as i32;
+                let dist = self.nodes[nearest_idx].pt.dist(&point);
                 self.nodes[terminal_idx].path_length = self.nodes[nearest_idx].path_length + dist;
             }
             Some(parent_idx) => {
                 let possible_path = self.nodes[parent_idx]
                     .pt
-                    .hull_with(&self.nodes[nearest_idx].pt);
-                let nearest_pt = possible_path.nearest_to(&point);
-                let steiner_idx = self._create_node(NodeType::Steiner, nearest_pt);
+                    .add_to_bbox(&self.nodes[nearest_idx].pt.bbox());
+                let nearest_pt = P::nearest_in(&possible_path, &point);
+                let steiner_idx = self._create_node(NodeType::Steiner, &nearest_pt);
 
                 // Rewire: parent -> nearest  becomes  parent -> steiner -> nearest
                 self.nodes[parent_idx]
@@ -410,7 +608,7 @@ impl GlobalRoutingTree {
                 self.nodes[steiner_idx].parent = Some(parent_idx);
                 self.nodes[parent_idx].children.push(steiner_idx);
 
-                let dist_ps = self.nodes[parent_idx].pt.min_dist_with(&nearest_pt) as i32;
+                let dist_ps = self.nodes[parent_idx].pt.dist(&nearest_pt);
                 self.nodes[steiner_idx].path_length = self.nodes[parent_idx].path_length + dist_ps;
 
                 self.nodes[nearest_idx].parent = Some(steiner_idx);
@@ -419,7 +617,7 @@ impl GlobalRoutingTree {
                 self.nodes[terminal_idx].parent = Some(steiner_idx);
                 self.nodes[steiner_idx].children.push(terminal_idx);
 
-                let dist_st = nearest_pt.min_dist_with(&point) as i32;
+                let dist_st = nearest_pt.dist(&point);
                 self.nodes[terminal_idx].path_length =
                     self.nodes[steiner_idx].path_length + dist_st;
                 self._refresh_bbox_upward(steiner_idx);
@@ -428,20 +626,16 @@ impl GlobalRoutingTree {
     }
 
     #[inline]
-    pub fn insert_terminal_with_steiner(
-        &mut self,
-        point: Point<i32, i32>,
-        keepouts: Option<Vec<Point<Interval<i32>, Interval<i32>>>>,
-    ) {
+    pub fn insert_terminal_with_steiner(&mut self, point: P, keepouts: Option<Vec<P::Keepout>>) {
         self._insert_terminal_impl(point, self.worst_wirelength, keepouts);
     }
 
     #[inline]
     pub fn insert_terminal_with_constraints(
         &mut self,
-        point: Point<i32, i32>,
+        point: P,
         allowed_wirelength: i32,
-        keepouts: Option<Vec<Point<Interval<i32>, Interval<i32>>>>,
+        keepouts: Option<Vec<P::Keepout>>,
     ) {
         self._insert_terminal_impl(point, allowed_wirelength, keepouts);
     }
@@ -463,7 +657,7 @@ impl GlobalRoutingTree {
     ///
     /// $$W = \max_{\text{leaf}} \sum_{\text{path(source, leaf)}} \text{edge\_length}$$
     pub fn calculate_worst_wirelength(&self) -> i32 {
-        fn traverse(tree: &GlobalRoutingTree, idx: usize) -> i32 {
+        fn traverse<P: IntPoint>(tree: &GlobalRoutingTree<P>, idx: usize) -> i32 {
             let node = &tree.nodes[idx];
             let mut worst = 0;
             for &child in &node.children {
@@ -479,7 +673,7 @@ impl GlobalRoutingTree {
     /// Finds the path from a node back to the source.
     ///
     /// Returns the nodes along the path in order from source to the target node.
-    pub fn find_path_to_source(&self, node_id: &str) -> Vec<&RoutingNode> {
+    pub fn find_path_to_source(&self, node_id: &str) -> Vec<&RoutingNode<P>> {
         let mut idx = *self.node_map.get(node_id).expect("Node not found");
         let mut path = Vec::new();
         loop {
@@ -494,7 +688,7 @@ impl GlobalRoutingTree {
     }
 
     /// Returns all terminal nodes in the routing tree.
-    pub fn get_all_terminals(&self) -> Vec<&RoutingNode> {
+    pub fn get_all_terminals(&self) -> Vec<&RoutingNode<P>> {
         self.nodes
             .iter()
             .filter(|n| n.node_type == NodeType::Terminal)
@@ -502,7 +696,7 @@ impl GlobalRoutingTree {
     }
 
     /// Returns all Steiner nodes in the routing tree.
-    pub fn get_all_steiner_nodes(&self) -> Vec<&RoutingNode> {
+    pub fn get_all_steiner_nodes(&self) -> Vec<&RoutingNode<P>> {
         self.nodes
             .iter()
             .filter(|n| n.node_type == NodeType::Steiner)
@@ -511,7 +705,12 @@ impl GlobalRoutingTree {
 
     /// Returns a formatted string representation of the tree structure.
     pub fn get_tree_structure(&self) -> String {
-        fn fmt_node(tree: &GlobalRoutingTree, idx: usize, level: usize, out: &mut String) {
+        fn fmt_node<P: IntPoint>(
+            tree: &GlobalRoutingTree<P>,
+            idx: usize,
+            level: usize,
+            out: &mut String,
+        ) {
             use std::fmt::Write as _;
 
             let node = &tree.nodes[idx];
@@ -599,19 +798,63 @@ impl GlobalRoutingTree {
     /// Generate an SVG visualization of the routing tree.
     pub fn to_svg(
         &self,
-        keepouts: Option<&Vec<Point<Interval<i32>, Interval<i32>>>>,
+        keepouts: Option<&Vec<P::Keepout>>,
         width: u32,
         height: u32,
         margin: u32,
     ) -> String {
+        self.render_svg(keepouts, width, height, margin, "orange", |_pt| "black")
+    }
+
+    /// Generate a 3D SVG visualization: edges are colored by layer
+    /// (`layer / scale_z` selects one of red, orange, blue, green) and keepouts
+    /// are drawn in pink.
+    ///
+    /// Port of the C++ `visualize_routing_tree3d_svg`.
+    pub fn to_svg_3d(
+        &self,
+        keepouts: Option<&Vec<P::Keepout>>,
+        scale_z: i32,
+        width: u32,
+        height: u32,
+        margin: u32,
+    ) -> String {
+        let scale_z = scale_z.max(1);
+        self.render_svg(keepouts, width, height, margin, "pink", move |pt| {
+            let layer_colors = ["red", "orange", "blue", "green"];
+            let depth = pt.project().2;
+            let index = ((depth / scale_z).max(0) as usize) % layer_colors.len();
+            layer_colors[index]
+        })
+    }
+
+    fn render_svg<F>(
+        &self,
+        keepouts: Option<&Vec<P::Keepout>>,
+        width: u32,
+        height: u32,
+        margin: u32,
+        keepout_color: &str,
+        edge_color: F,
+    ) -> String
+    where
+        F: Fn(&P) -> &'static str + Copy,
+    {
         if self.nodes.is_empty() {
             return "<svg></svg>".to_string();
         }
 
-        let min_x = self.nodes.iter().map(|n| n.pt.xcoord).min().unwrap();
-        let max_x = self.nodes.iter().map(|n| n.pt.xcoord).max().unwrap();
-        let min_y = self.nodes.iter().map(|n| n.pt.ycoord).min().unwrap();
-        let max_y = self.nodes.iter().map(|n| n.pt.ycoord).max().unwrap();
+        let mut min_x = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut min_y = i32::MAX;
+        let mut max_y = i32::MIN;
+        for node in &self.nodes {
+            let (x, y, _) = node.pt.project();
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
 
         let range_x = (max_x - min_x).max(1) as f64;
         let range_y = (max_y - min_y).max(1) as f64;
@@ -638,48 +881,60 @@ impl GlobalRoutingTree {
         svg.push_str("</marker></defs>");
 
         // Draw connections
-        fn draw_conn(
+        fn draw_conn<P: IntPoint, F: Fn(&P) -> &'static str + Copy>(
             svg: &mut String,
-            tree: &GlobalRoutingTree,
+            tree: &GlobalRoutingTree<P>,
             idx: usize,
             sx: &dyn Fn(i32) -> f64,
             sy: &dyn Fn(i32) -> f64,
+            edge_color: F,
         ) {
             let node = &tree.nodes[idx];
+            let (x1, y1, _) = node.pt.project();
             for &child in &node.children {
                 let cnode = &tree.nodes[child];
-                let (x1, y1) = (sx(node.pt.xcoord), sy(node.pt.ycoord));
-                let (x2, y2) = (sx(cnode.pt.xcoord), sy(cnode.pt.ycoord));
+                let (x2, y2, _) = cnode.pt.project();
+                let color = edge_color(&cnode.pt);
                 svg.push_str(&format!(
-                    r#"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="black" stroke-width="2" marker-end="url(#ah)"/>"#,
-                    x1, y1, x2, y2
+                    r#"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="{}" stroke-width="2" marker-end="url(#ah)"/>"#,
+                    sx(x1),
+                    sy(y1),
+                    sx(x2),
+                    sy(y2),
+                    color
                 ));
             }
             for &child in &node.children {
-                draw_conn(svg, tree, child, sx, sy);
+                draw_conn(svg, tree, child, sx, sy, edge_color);
             }
         }
-        draw_conn(&mut svg, self, self.source_idx, &sx, &sy);
+        draw_conn(&mut svg, self, self.source_idx, &sx, &sy, edge_color);
 
         // Draw keepouts
         if let Some(kos) = keepouts {
             for ko in kos {
-                let x1 = sx(ko.xcoord.lb);
-                let y1 = sy(ko.ycoord.lb);
-                let x2 = sx(ko.xcoord.ub);
-                let y2 = sy(ko.ycoord.ub);
+                let (x_lo, y_lo, x_hi, y_hi) = P::project_keepout(ko);
+                let x1 = sx(x_lo);
+                let y1 = sy(y_lo);
+                let x2 = sx(x_hi);
+                let y2 = sy(y_hi);
                 let rw = (x2 - x1).abs();
                 let rh = (y2 - y1).abs();
                 svg.push_str(&format!(
-                    r#"<rect x="{}" y="{}" width="{}" height="{}" fill="orange" stroke="black" stroke-width="1"/>"#,
-                    x1.min(x2), y1.min(y2), rw, rh
+                    r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}" stroke="black" stroke-width="1"/>"#,
+                    x1.min(x2),
+                    y1.min(y2),
+                    rw,
+                    rh,
+                    keepout_color
                 ));
             }
         }
 
         // Draw nodes
         for node in &self.nodes {
-            let (x_pos, y_pos) = (sx(node.pt.xcoord), sy(node.pt.ycoord));
+            let (px, py, _) = node.pt.project();
+            let (x_pos, y_pos) = (sx(px), sy(py));
             let label = match node.node_type {
                 NodeType::Source => "S".to_string(),
                 NodeType::Steiner => {
@@ -708,8 +963,8 @@ impl GlobalRoutingTree {
                 r#"<text x="{}" y="{}" font-family="Arial" font-size="8" fill="gray" text-anchor="middle">({},{})</text>"#,
                 x_pos,
                 y_pos - radius as f64 - 5.0,
-                node.pt.xcoord,
-                node.pt.ycoord
+                px,
+                py
             ));
         }
 
@@ -773,7 +1028,7 @@ impl GlobalRoutingTree {
     /// Save SVG to a file.
     pub fn save_svg(
         &self,
-        keepouts: Option<&Vec<Point<Interval<i32>, Interval<i32>>>>,
+        keepouts: Option<&Vec<P::Keepout>>,
         filename: &str,
         width: u32,
         height: u32,
@@ -782,38 +1037,48 @@ impl GlobalRoutingTree {
         std::fs::write(filename, svg).expect("Failed to write SVG file");
         println!("Saved SVG to {}", filename);
     }
+
+    /// Save a 3D SVG to a file.
+    pub fn save_svg_3d(
+        &self,
+        keepouts: Option<&Vec<P::Keepout>>,
+        scale_z: i32,
+        filename: &str,
+        width: u32,
+        height: u32,
+    ) {
+        let svg = self.to_svg_3d(keepouts, scale_z, width, height, 50);
+        std::fs::write(filename, svg).expect("Failed to write SVG file");
+        println!("Routing tree (3d) saved to {}", filename);
+    }
 }
 
 /// High-level global router that constructs a routing tree from a source
 /// and a set of terminal points, with optional keepout avoidance.
-pub struct GlobalRouter {
-    terminal_positions: Vec<Point<i32, i32>>,
-    tree: GlobalRoutingTree,
+pub struct GlobalRouter<P: IntPoint = Point<i32, i32>> {
+    terminal_positions: Vec<P>,
+    tree: GlobalRoutingTree<P>,
     worst_wirelength: i32,
-    keepouts: Option<Vec<Point<Interval<i32>, Interval<i32>>>>,
+    keepouts: Option<Vec<P::Keepout>>,
 }
 
-impl GlobalRouter {
+impl<P: IntPoint> GlobalRouter<P> {
     pub fn new(
-        source_pos: Point<i32, i32>,
-        terminal_positions: Vec<Point<i32, i32>>,
-        keepout_regions: Option<Vec<Point<Interval<i32>, Interval<i32>>>>,
+        source_pos: P,
+        terminal_positions: Vec<P>,
+        keepout_regions: Option<Vec<P::Keepout>>,
     ) -> Self {
         let mut sorted = terminal_positions.clone();
         sorted.sort_by(|a, b| {
-            let da = source_pos.min_dist_with(a) as i32;
-            let db = source_pos.min_dist_with(b) as i32;
-            da.cmp(&db).then_with(|| {
-                a.xcoord
-                    .cmp(&b.xcoord)
-                    .then_with(|| a.ycoord.cmp(&b.ycoord))
-            })
+            let da = source_pos.dist(a);
+            let db = source_pos.dist(b);
+            da.cmp(&db).then_with(|| a.project().cmp(&b.project()))
         });
 
         let worst = if sorted.is_empty() {
             0
         } else {
-            source_pos.min_dist_with(&sorted[sorted.len() - 1]) as i32
+            source_pos.dist(&sorted[sorted.len() - 1])
         };
 
         GlobalRouter {
@@ -827,17 +1092,17 @@ impl GlobalRouter {
     /// Routes terminals by directly connecting each terminal to the nearest
     /// node in the existing tree (simple nearest-neighbor heuristic).
     pub fn route_simple(&mut self) {
-        for &terminal in &self.terminal_positions {
-            self.tree.insert_terminal_node(terminal, None);
+        for terminal in &self.terminal_positions {
+            self.tree.insert_terminal_node(terminal.clone(), None);
         }
     }
 
     /// Routes terminals with Steiner point insertion to reduce total
     /// wirelength while avoiding keepout regions.
     pub fn route_with_steiners(&mut self) {
-        for &terminal in &self.terminal_positions {
+        for terminal in &self.terminal_positions {
             self.tree
-                .insert_terminal_with_steiner(terminal, self.keepouts.clone());
+                .insert_terminal_with_steiner(terminal.clone(), self.keepouts.clone());
         }
     }
 
@@ -847,15 +1112,18 @@ impl GlobalRouter {
     pub fn route_with_constraints(&mut self, multiplier: f64) {
         let allowed = (self.worst_wirelength as f64 * multiplier).round() as i32;
         self.tree.worst_wirelength = self.worst_wirelength;
-        for &terminal in &self.terminal_positions {
-            self.tree
-                .insert_terminal_with_constraints(terminal, allowed, self.keepouts.clone());
+        for terminal in &self.terminal_positions {
+            self.tree.insert_terminal_with_constraints(
+                terminal.clone(),
+                allowed,
+                self.keepouts.clone(),
+            );
         }
     }
 
     /// Returns a reference to the constructed routing tree.
     #[inline]
-    pub fn get_tree(&self) -> &GlobalRoutingTree {
+    pub fn get_tree(&self) -> &GlobalRoutingTree<P> {
         &self.tree
     }
 }
@@ -1076,5 +1344,44 @@ mod tests {
         let mut tree = GlobalRoutingTree::new(Point::new(3, 5));
         tree.get_source_mut().capacitance = 1.0;
         assert_eq!(tree.get_source().capacitance, 1.0);
+    }
+
+    #[test]
+    fn test_3d_routing_with_steiners() {
+        // 3D point: Point<Point<x, layer>, y>
+        let p3 = |x: i32, layer: i32, y: i32| Point::new(Point::new(x, layer * 100), y);
+        let source = p3(0, 0, 0);
+        let terminals = vec![p3(10, 0, 5), p3(20, 1, 10), p3(30, 2, 15)];
+
+        let mut router = GlobalRouter::new(source, terminals, None);
+        router.route_with_steiners();
+        let tree = router.get_tree();
+        assert_eq!(tree.get_all_terminals().len(), 3);
+        assert!(tree.calculate_total_wirelength() > 0);
+        assert!(tree.calculate_worst_wirelength() > 0);
+    }
+
+    #[test]
+    fn test_3d_routing_with_constraints() {
+        let p3 = |x: i32, layer: i32, y: i32| Point::new(Point::new(x, layer * 100), y);
+        let source = p3(0, 0, 0);
+        let terminals = vec![p3(10, 0, 5), p3(20, 1, 10)];
+        let mut router = GlobalRouter::new(source, terminals, None);
+        router.route_with_constraints(1.0);
+        assert_eq!(router.get_tree().get_all_terminals().len(), 2);
+    }
+
+    #[test]
+    fn test_3d_svg() {
+        let p3 = |x: i32, layer: i32, y: i32| Point::new(Point::new(x, layer), y);
+        let source = p3(0, 0, 0);
+        let terminals = vec![p3(10, 0, 5), p3(20, 1, 10)];
+        let mut router = GlobalRouter::new(source, terminals, None);
+        router.route_with_steiners();
+        let svg = router.get_tree().to_svg_3d(None, 100, 800, 600, 50);
+        assert!(svg.as_str().contains("<svg"));
+        assert!(svg.as_str().contains("</svg>"));
+        // Layer 0 should map to red.
+        assert!(svg.as_str().contains("stroke=\"red\""));
     }
 }

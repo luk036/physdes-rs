@@ -2,7 +2,9 @@
 //!
 //! This module provides operations commonly used in VLSI physical design and layout.
 
-use crate::{Point, Polygon};
+use crate::interval::Interval;
+use crate::Point;
+use crate::Polygon;
 
 /// Represents a rectangle in 2D space defined by its minimum (bottom-left)
 /// and maximum (top-right) corner points.
@@ -43,6 +45,35 @@ impl<T: Clone + Ord + Copy + std::ops::Add<Output = T>> Rectangle<T> {
             origin,
             Point::new(origin.xcoord + width, origin.ycoord + height),
         )
+    }
+
+    /// Creates a rectangle from an x-interval and a y-interval, matching the
+    /// C++ `Rectangle{Interval, Interval}` constructor.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use physdes::interval::Interval;
+    /// use physdes::{Point, vlsi_ops::Rectangle};
+    ///
+    /// let rect = Rectangle::from_intervals(Interval::new(0, 10), Interval::new(0, 20));
+    /// assert_eq!(rect.ll(), Point::new(0, 0));
+    /// assert_eq!(rect.ur(), Point::new(10, 20));
+    /// ```
+    pub fn from_intervals(x: Interval<T>, y: Interval<T>) -> Self {
+        Rectangle::new(Point::new(x.lb(), y.lb()), Point::new(x.ub(), y.ub()))
+    }
+
+    /// Returns the lower-left corner.
+    #[inline]
+    pub fn ll(&self) -> Point<T, T> {
+        self.min
+    }
+
+    /// Returns the upper-right corner.
+    #[inline]
+    pub fn ur(&self) -> Point<T, T> {
+        self.max
     }
 
     /// Checks if this rectangle overlaps with another
@@ -154,6 +185,104 @@ impl<T: Clone + Ord + Copy + std::ops::Add<Output = T>> Rectangle<T> {
             self.max,
             Point::new(self.min.xcoord, self.max.ycoord),
         ])
+    }
+}
+
+impl<T: Clone + Ord + Copy + std::ops::Add<Output = T>> crate::generic::Overlap<Rectangle<T>>
+    for Rectangle<T>
+{
+    #[inline]
+    fn overlaps(&self, other: &Rectangle<T>) -> bool {
+        Rectangle::overlaps(self, other)
+    }
+}
+
+impl<T: Clone + Ord + Copy + std::ops::Add<Output = T>> crate::generic::Contain<Rectangle<T>>
+    for Rectangle<T>
+{
+    #[inline]
+    fn contains(&self, other: &Rectangle<T>) -> bool {
+        Rectangle::contains(self, other)
+    }
+}
+
+impl<T: Clone + Ord + Copy + std::ops::Add<Output = T>> crate::generic::Contain<Point<T, T>>
+    for Rectangle<T>
+{
+    #[inline]
+    fn contains(&self, other: &Point<T, T>) -> bool {
+        Rectangle::contains_point(self, other)
+    }
+}
+
+/// A horizontal line segment: an x-interval at a fixed y-coordinate.
+///
+/// Mirrors the C++ `HSegment<T>` (`Point<Interval<T>, T>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
+pub struct HSegment<T> {
+    /// The x-coordinate range.
+    pub xcoord: Interval<T>,
+    /// The fixed y-coordinate.
+    pub ycoord: T,
+}
+
+impl<T> HSegment<T> {
+    /// Creates a new horizontal segment.
+    #[inline]
+    pub const fn new(xcoord: Interval<T>, ycoord: T) -> Self {
+        HSegment { xcoord, ycoord }
+    }
+}
+
+impl<T: PartialOrd> HSegment<T> {
+    /// Checks whether this horizontal segment crosses a vertical segment.
+    ///
+    /// $$(x_1 \cap x_2 \neq \varnothing) \land y_1 \in y_2$$
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use physdes::interval::Interval;
+    /// use physdes::vlsi_ops::{HSegment, VSegment};
+    ///
+    /// let h = HSegment::new(Interval::new(4000, 8000), 6000);
+    /// let v = VSegment::new(5000, Interval::new(5000, 7000));
+    /// assert!(h.overlaps(&v));
+    /// ```
+    #[inline]
+    pub fn overlaps(&self, other: &VSegment<T>) -> bool {
+        use crate::generic::Overlap;
+        self.xcoord.overlaps(&other.xcoord) && self.ycoord.overlaps(&other.ycoord)
+    }
+}
+
+/// A vertical line segment: a y-interval at a fixed x-coordinate.
+///
+/// Mirrors the C++ `VSegment<T>` (`Point<T, Interval<T>>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
+pub struct VSegment<T> {
+    /// The fixed x-coordinate.
+    pub xcoord: T,
+    /// The y-coordinate range.
+    pub ycoord: Interval<T>,
+}
+
+impl<T> VSegment<T> {
+    /// Creates a new vertical segment.
+    #[inline]
+    pub const fn new(xcoord: T, ycoord: Interval<T>) -> Self {
+        VSegment { xcoord, ycoord }
+    }
+}
+
+impl<T: PartialOrd> VSegment<T> {
+    /// Checks whether this vertical segment crosses a horizontal segment.
+    #[inline]
+    pub fn overlaps(&self, other: &HSegment<T>) -> bool {
+        use crate::generic::Overlap;
+        self.xcoord.overlaps(&other.xcoord) && self.ycoord.overlaps(&other.ycoord)
     }
 }
 
@@ -317,7 +446,7 @@ where
     } else if rect2.max.xcoord <= rect1.min.xcoord {
         rect1.min.xcoord - rect2.max.xcoord
     } else {
-        T::clone(&min_spacing) // Overlapping in x, check y
+        min_spacing // Overlapping in x, check y
     };
 
     // Calculate vertical spacing
@@ -326,7 +455,7 @@ where
     } else if rect2.max.ycoord <= rect1.min.ycoord {
         rect1.min.ycoord - rect2.max.ycoord
     } else {
-        T::clone(&min_spacing) // Overlapping in y, check x
+        min_spacing // Overlapping in y, check x
     };
 
     horiz_spacing >= min_spacing && vert_spacing >= min_spacing
@@ -643,5 +772,33 @@ mod tests {
         let r2 = Rectangle::new(Point::new(20, 5), Point::new(30, 15));
         assert!(check_spacing(&r1, &r2, 10));
         assert!(!check_spacing(&r1, &r2, 11));
+    }
+
+    #[test]
+    fn test_rectangle_from_intervals_and_corners() {
+        let rect = Rectangle::from_intervals(Interval::new(0, 10), Interval::new(0, 20));
+        assert_eq!(rect.ll(), Point::new(0, 0));
+        assert_eq!(rect.ur(), Point::new(10, 20));
+        assert_eq!(rect.area(), 200);
+    }
+
+    #[test]
+    fn test_hsegment_vsegment_overlap() {
+        let h = HSegment::new(Interval::new(4000, 8000), 6000);
+        let v = VSegment::new(5000, Interval::new(5000, 7000));
+        assert!(h.overlaps(&v));
+        assert!(v.overlaps(&h));
+
+        let v_miss = VSegment::new(5000, Interval::new(7001, 8000));
+        assert!(!h.overlaps(&v_miss));
+    }
+
+    #[test]
+    fn test_recti_free_functions() {
+        use crate::generic::{contain, overlap};
+        let r1 = Rectangle::new(Point::new(0, 0), Point::new(5, 5));
+        let r2 = Rectangle::new(Point::new(3, 3), Point::new(8, 8));
+        assert!(overlap(&r1, &r2));
+        assert!(contain(&r1, &Point::new(2, 2)));
     }
 }

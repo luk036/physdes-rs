@@ -86,6 +86,8 @@ pub mod point;
 pub mod polygon;
 /// Circular doubly-linked list for polygon decomposition
 pub mod rdllist;
+/// Top-level geometry types and generic free functions (`recti.hpp`)
+pub mod recti;
 /// Rectilinear polygon types and operations
 pub mod rpolygon;
 /// Rectilinear polygon cut (decomposition) operations

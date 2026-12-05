@@ -506,6 +506,109 @@ impl Point<Interval<i32>, Interval<i32>> {
     }
 }
 
+/// Scalar-point geometry: a point is its own center/corners and has measure 1.
+impl Point<i32, i32> {
+    /// A point is its own nearest point.
+    #[inline]
+    pub fn nearest_to(&self, _other: &Point<i32, i32>) -> Point<i32, i32> {
+        *self
+    }
+
+    /// Rotation used by `ManhattanArc`:
+    /// $(x - y,\; x + y)$.
+    #[inline]
+    pub fn rotates(&self) -> Self {
+        Point::new(self.xcoord - self.ycoord, self.xcoord + self.ycoord)
+    }
+
+    /// Inverse rotation: $((x + y) / 2,\; (-x + y) / 2)$.
+    #[inline]
+    pub fn inv_rotates(&self) -> Self {
+        Point::new(
+            (self.xcoord + self.ycoord) / 2,
+            (-self.xcoord + self.ycoord) / 2,
+        )
+    }
+}
+
+/// Three-dimensional point rotation used by the 3D global router.
+impl Point<Point<i32, i32>, i32> {
+    /// Rotates a 3D point, mirroring the C++ nested rotation.
+    pub fn rotates(&self) -> Self {
+        let pt = self.xcoord.rotates();
+        let pt2 = Point::new(pt.ycoord, self.ycoord).rotates();
+        let pt3 = Point::new(pt.xcoord, pt2.ycoord).rotates();
+        Point::new(Point::new(pt3.xcoord, pt2.xcoord), pt3.ycoord)
+    }
+
+    /// Inverse of [`Point::rotates`] for a 3D point.
+    pub fn inv_rotates(&self) -> Self {
+        let pt = Point::new(self.xcoord.xcoord, self.ycoord).inv_rotates();
+        let pt2 = Point::new(self.xcoord.ycoord, pt.ycoord).inv_rotates();
+        let pt3 = Point::new(pt.xcoord, pt2.xcoord).inv_rotates();
+        Point::new(Point::new(pt3.xcoord, pt3.ycoord), pt2.ycoord)
+    }
+}
+
+/// 3D keepout box: component-wise nearest point and blocking test.
+impl Point<Point<Interval<i32>, Interval<i32>>, Interval<i32>> {
+    /// Returns the point in this 3D box nearest to `other`.
+    pub fn nearest_to(&self, other: &Point<Point<i32, i32>, i32>) -> Point<Point<i32, i32>, i32> {
+        Point::new(
+            self.xcoord.nearest_to(&other.xcoord),
+            self.ycoord.nearest_to(other.ycoord),
+        )
+    }
+
+    /// Checks whether this 3D box blocks the path represented by `other`.
+    ///
+    /// Same componentwise `contain` expression as the 2D rectangle version.
+    pub fn blocks(&self, other: &Self) -> bool {
+        use crate::generic::Contain;
+        let x_contain = self.xcoord.contains(&other.xcoord);
+        let y_contain = self.ycoord.contains(&other.ycoord);
+        let other_x_contain = other.xcoord.contains(&self.xcoord);
+        let other_y_contain = other.ycoord.contains(&self.ycoord);
+        (x_contain && other_y_contain) || (y_contain && other_x_contain)
+    }
+}
+
+/// Component-wise centers, corners, and measure for arbitrary point shapes.
+impl<T1: crate::generic::Center, T2: crate::generic::Center> Point<T1, T2> {
+    /// Returns the component-wise center.
+    #[inline]
+    pub fn get_center(&self) -> Point<T1::Output, T2::Output> {
+        Point::new(self.xcoord.get_center(), self.ycoord.get_center())
+    }
+}
+
+impl<T1: crate::generic::LowerCorner, T2: crate::generic::LowerCorner> Point<T1, T2> {
+    /// Returns the component-wise lower corner.
+    #[inline]
+    pub fn lower_corner(&self) -> Point<T1::Output, T2::Output> {
+        Point::new(self.xcoord.lower_corner(), self.ycoord.lower_corner())
+    }
+}
+
+impl<T1: crate::generic::UpperCorner, T2: crate::generic::UpperCorner> Point<T1, T2> {
+    /// Returns the component-wise upper corner.
+    #[inline]
+    pub fn upper_corner(&self) -> Point<T1::Output, T2::Output> {
+        Point::new(self.xcoord.upper_corner(), self.ycoord.upper_corner())
+    }
+}
+
+impl<T1: crate::generic::Measure, T2: crate::generic::Measure> Point<T1, T2>
+where
+    T1::Output: std::ops::Mul<T2::Output>,
+{
+    /// Returns the product of the component measures (area for a rectangle).
+    #[inline]
+    pub fn measure(&self) -> <T1::Output as std::ops::Mul<T2::Output>>::Output {
+        self.xcoord.measure() * self.ycoord.measure()
+    }
+}
+
 #[cfg(test)]
 pub fn hash<T: hash::Hash>(item: &T) -> u64 {
     use std::collections::hash_map::RandomState;
@@ -966,5 +1069,51 @@ mod test {
 
         pt -= &vec;
         assert_eq!(pt, Point::new(1, 2));
+    }
+}
+
+#[cfg(test)]
+mod scalar_geometry_tests {
+    use super::*;
+    use crate::interval::Interval;
+
+    #[test]
+    fn test_point_rotates_roundtrip() {
+        let p = Point::new(3, 4);
+        assert_eq!(p.rotates(), Point::new(-1, 7));
+        assert_eq!(Point::new(-1, 9).inv_rotates(), Point::new(4, 5));
+        assert_eq!(p.rotates().inv_rotates(), p);
+    }
+
+    #[test]
+    fn test_point_3d_rotates_roundtrip() {
+        let p = Point::new(Point::new(3, 8), 4);
+        assert_eq!(p.rotates().inv_rotates(), p);
+    }
+
+    #[test]
+    fn test_point_measure_center_corners() {
+        let p = Point::new(3, 4);
+        assert_eq!(p.measure(), 1);
+        assert_eq!(p.get_center(), p);
+        assert_eq!(p.lower_corner(), p);
+        assert_eq!(p.upper_corner(), p);
+
+        let rect = Point::new(Interval::new(3, 7), Interval::new(5, 6));
+        assert_eq!(rect.measure(), 4);
+        assert_eq!(rect.get_center(), Point::new(5, 5));
+        assert_eq!(rect.lower_corner(), Point::new(3, 5));
+        assert_eq!(rect.upper_corner(), Point::new(7, 6));
+    }
+
+    #[test]
+    fn test_point_nearest_to() {
+        let p = Point::new(3, 4);
+        let q = Point::new(5, 6);
+        assert_eq!(p.nearest_to(&q), p);
+
+        let rect = Point::new(Interval::new(3, 4), Interval::new(5, 6));
+        assert_eq!(rect.nearest_to(&p), Point::new(3, 5));
+        assert_eq!(rect.nearest_to(&q), Point::new(4, 6));
     }
 }

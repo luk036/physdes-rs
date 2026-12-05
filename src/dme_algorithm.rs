@@ -749,6 +749,14 @@ impl DMEAlgorithm {
             delay_model,
         }
     }
+
+    /// Returns the total wirelength of the subtree rooted at `root`.
+    ///
+    /// Matches the C++ `DMEAlgorithm::total_wirelength(NodeIdx)`.
+    #[inline]
+    pub fn total_wirelength(&self, root: NodeIdx) -> i32 {
+        total_wirelength(&self.tree, root)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -834,6 +842,48 @@ fn traverse_tree(tree: &Tree, node: NodeIdx, parent: Option<NodeIdx>, stats: &mu
     if let Some(r) = right {
         traverse_tree(tree, r, Some(node), stats);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Example driver (mirrors C++ `example_dme_usage`)
+// ---------------------------------------------------------------------------
+
+/// Runs the DME algorithm on a small example with both delay models and
+/// prints the resulting skew analysis.
+///
+/// Port of the C++ `recti::example_dme_usage()`.
+pub fn example_dme_usage() {
+    let sinks = vec![
+        Sink::new("s1", Point::new(10, 20), 1.0),
+        Sink::new("s2", Point::new(30, 40), 1.0),
+        Sink::new("s3", Point::new(50, 10), 1.0),
+        Sink::new("s4", Point::new(70, 30), 1.0),
+        Sink::new("s5", Point::new(90, 50), 1.0),
+    ];
+
+    println!("=== Linear Delay Model ===");
+    let mut dme_linear = DMEAlgorithm::new(
+        sinks.clone(),
+        Box::new(LinearDelayCalculator::new(0.5, 0.2)),
+    );
+    let root_linear = dme_linear.build_clock_tree();
+    let analysis_linear = dme_linear.analyze_skew(root_linear);
+    println!("Delay Model: {}", analysis_linear.delay_model);
+    println!("Maximum delay: {}", analysis_linear.max_delay);
+    println!("Minimum delay: {}", analysis_linear.min_delay);
+    println!("Clock skew: {}", analysis_linear.skew);
+    println!("Total wirelength: {}", analysis_linear.total_wirelength);
+
+    println!();
+    println!("=== Elmore Delay Model ===");
+    let mut dme_elmore = DMEAlgorithm::new(sinks, Box::new(ElmoreDelayCalculator::new(0.1, 0.2)));
+    let root_elmore = dme_elmore.build_clock_tree();
+    let analysis_elmore = dme_elmore.analyze_skew(root_elmore);
+    println!("Delay Model: {}", analysis_elmore.delay_model);
+    println!("Maximum delay: {}", analysis_elmore.max_delay);
+    println!("Minimum delay: {}", analysis_elmore.min_delay);
+    println!("Clock skew: {}", analysis_elmore.skew);
+    println!("Total wirelength: {}", analysis_elmore.total_wirelength);
 }
 
 // ---------------------------------------------------------------------------
