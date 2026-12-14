@@ -27,6 +27,24 @@ cargo fuzz run point_ops
 - **Quickcheck tests**: This repo uses `quickcheck` + `quickcheck_macros` for property-based testing
 - **Fuzz workspace**: `fuzz/` is a separate workspace — `cargo test` in root only tests main crate
 
+### Direction Template Convention
+
+Rectilinear operations with x and y variants are written **once** as a generic
+template parameterized by a direction key, with x as the model. The `*_x*` /
+`*_y*` wrappers only supply the key; never duplicate the body.
+
+| Template | x wrapper | y wrapper |
+| --- | --- | --- |
+| `create_mono_polygon` | `create_xmono_polygon` | `create_ymono_polygon` |
+| `polygon_is_monotone` | `polygon_is_xmonotone` | `polygon_is_ymonotone` |
+| `create_mono_rpolygon` | `create_xmono_rpolygon` | `create_ymono_rpolygon` |
+| `rpolygon_is_monotone` | `rpolygon_is_xmonotone` | `rpolygon_is_ymonotone` |
+| `rpolygon_make_monotone_hull` | `rpolygon_make_xmonotone_hull` | `rpolygon_make_ymonotone_hull` |
+
+Direction-aware one-off algorithms take a `vertical: bool` (or direction key)
+rather than a second copy: `rpolygon_cut_*` and
+`DMEAlgorithm::build_merging_tree`.
+
 ## Code Style
 
 - No custom `rustfmt.toml` or `.clippy.toml` — uses Rust defaults
