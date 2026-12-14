@@ -45,6 +45,10 @@ Direction-aware one-off algorithms take a `vertical: bool` (or direction key)
 rather than a second copy: `rpolygon_cut_*` and
 `DMEAlgorithm::build_merging_tree`.
 
+**Exception — tiny bodies.** If the shared body would be only one or two lines,
+duplicating the x and y terms is usually simpler and clearer. The rule targets
+non-trivial algorithms, not a single arithmetic expression or accessor.
+
 ## Code Style
 
 - No custom `rustfmt.toml` or `.clippy.toml` — uses Rust defaults
